@@ -105,6 +105,24 @@ erDiagram
 | `CHECK` | `equipment.status IN ('available','rented','repair')` | Статус — только из фиксированного списка |
 | `CHECK` | `deposits.amount >= 0` | Залог не может быть отрицательным |
 
+
+## Гонка
+
+Бизнес-правило: единицу снаряжения нельзя выдать дважды.
+
+### Как воспроизводится (`demo/race.sql`)
+
+1. `[setup]` освобождает `equipment.id = 1`.
+2. Окно A: `BEGIN; SELECT status ...` видит `available`, вставляет позицию в `rental_items`.
+3. Окно B: в тот же момент `SELECT status ...` тоже видит `available` — A ещё не закоммитил, а MVCC не показывает незафиксированные изменения. Триггер `check_equipment_available` тоже не видит вставку A.
+4. Оба коммитят → одна единица выдана дважды. `[check]` возвращает `false`.
+
+### Почему исправление работает (`demo/race_fixed.sql`)
+
+`create_rental_safe` делает `SELECT ... FOR UPDATE` по строке `equipment` до конца транзакции. Окно B на этом шаге ждёт. После `COMMIT` окна A статус уже `rented`, и B получает ошибку «уже на руках». `[check]` → `true`.
+
+
+
 ## Что сделано по лабам
 
 | Лаба | Что сделано | Сценарий |
@@ -114,6 +132,36 @@ erDiagram
 | 3 | ... | `demo/lab3.sql` |
 | 4 | ... | `demo/lab4.sql`, `demo/race.sql`, `demo/race_fixed.sql` |
 | 5 | ... | `demo/lab5.sql` |
+
+### Размеры
+
+```sql
+SELECT pg_size_pretty(pg_total_relation_size('equipment')) AS table_total,
+       pg_size_pretty(pg_relation_size('equipment')) AS table_only,
+       pg_size_pretty(pg_indexes_size('equipment')) AS indexes;
+
+
+### Планы «до» (Seq Scan)
+
+| Запрос | План | Время |
+|---|---|---|
+| `SELECT * FROM equipment WHERE point_id = 5` | Seq Scan | 12.3 мс |
+| `SELECT * FROM equipment WHERE point_id=5 AND category='tent' ORDER BY price_day` | Seq Scan | 15.1 мс |
+| `SELECT * FROM equipment WHERE status='available' ORDER BY price_day LIMIT 10` | Seq Scan | 10.54 мс |
+| `SELECT * FROM equipment WHERE upper(name) = '...'` | Seq Scan | 12.73 мс |
+
+
+### Таблица «до / после»
+
+| Запрос | До (Seq Scan) | После (Index Scan) | Индекс |
+|---|---|---|---|
+| `WHERE point_id = 5` | 12.3 мс | 0.77 мс | `equipment_point_idx` |
+| `WHERE point_id=5 AND category='tent' ORDER BY price_day` | 15.1 мс | 0.02 мс | `equipment_point_category_price_idx` |
+| `WHERE status='available' ORDER BY price_day LIMIT 10` | 10.54 мс | 0.03 мс | `equipment_available_idx` |
+
+
+
+
 
 <!--
   Разделы, которые добавляются по ходу курса:
