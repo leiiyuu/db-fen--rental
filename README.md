@@ -131,6 +131,36 @@ erDiagram
 | 4 | ... | `demo/lab4.sql`, `demo/race.sql`, `demo/race_fixed.sql` |
 | 5 | ... | `demo/lab5.sql` |
 
+### Размеры
+
+```sql
+SELECT pg_size_pretty(pg_total_relation_size('equipment')) AS table_total,
+       pg_size_pretty(pg_relation_size('equipment')) AS table_only,
+       pg_size_pretty(pg_indexes_size('equipment')) AS indexes;
+
+
+### Планы «до» (Seq Scan)
+
+| Запрос | План | Время |
+|---|---|---|
+| `SELECT * FROM equipment WHERE point_id = 5` | Seq Scan | 12.3 мс |
+| `SELECT * FROM equipment WHERE point_id=5 AND category='tent' ORDER BY price_day` | Seq Scan | 15.1 мс |
+| `SELECT * FROM equipment WHERE status='available' ORDER BY price_day LIMIT 10` | Seq Scan | 10.54 мс |
+| `SELECT * FROM equipment WHERE upper(name) = '...'` | Seq Scan | 12.73 мс |
+
+
+### Таблица «до / после»
+
+| Запрос | До (Seq Scan) | После (Index Scan) | Индекс |
+|---|---|---|---|
+| `WHERE point_id = 5` | 12.3 мс | 0.77 мс | `equipment_point_idx` |
+| `WHERE point_id=5 AND category='tent' ORDER BY price_day` | 15.1 мс | 0.02 мс | `equipment_point_category_price_idx` |
+| `WHERE status='available' ORDER BY price_day LIMIT 10` | 10.54 мс | 0.03 мс | `equipment_available_idx` |
+
+
+
+
+
 <!--
   Разделы, которые добавляются по ходу курса:
   лаба 1 ★: «Нормализация», «Типы данных»; ★★: «Что происходит при удалении»;
